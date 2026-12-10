@@ -8,6 +8,20 @@ Antes de iniciar o treino, o laboratório verifica piso, blocos, sombras e fundo
 
 ## Uso
 
+### Avatares com itens 3D
+
+Em **Escolher arquivos / ZIP**, abra os dois ZIPs de prova e alterne entre os corpos em **Personagem em teste**. Também pode abrir um único item BIN/MXW do Studio. O laboratório monta os avatares na aba e renderiza suas 37 folhas com o motor do cliente, incluindo as câmeras e máscaras de Louie. Animações, continuidade e treino usam essas folhas. O BIN solto usa a mesma geometria nos corpos compatíveis. O ZIP permite ajustes diferentes por corpo.
+
+Cada ZIP leva `avatar.json` na raiz e os arquivos de item nomeados nele. Por exemplo:
+
+```json
+{"format":"onlybomb-avatar-1","name":"Coroa Aurora","body":"feminino","items":[{"slot":"head","file":"coroa.bin"}]}
+```
+
+Corpos: `masculino` (210001) e `feminino` (1210001). Slots: `hair`, `head`, `glasses`, `jacket`, `shirt`, `pants`, `shoes`, `back`. Cada slot aceita uma peça. A base de prova veste cabelo, camiseta, calça e calçados do respectivo corpo. Um item no mesmo slot substitui a peça da base. Para um BIN solto, o número oficial do arquivo ou o prefixo da textura identifica o slot. Use o manifesto para nomes livres. A edição das malhas continua no [MXW Studio](https://gomesforge.github.io/mxw-studio/).
+
+As bases de referência em `web/avatar-base` vêm dos recursos públicos de cliente do acervo, sem o envelope de 12 bytes. O leitor MXW vem da revisão `e7649d6` do Studio, sob a licença em `web/avatar/LICENSE-MXW.txt`. O teste `node testar_avatar.mjs` verifica o resultado equipado nos dois corpos.
+
 1. A página sempre abre **sem personagem**. Importe uma pasta, ZIP ou GRA soltos, **com ou sem `character.json`**. Pode selecionar a coleção `TODOS_OS_PERSONAGENS`: cada subpasta vira um personagem na lista.
 2. A importação é processada **somente neste navegador**. Não há upload, login, telemetria ou persistência dos pacotes. Atualizar ou fechar a página limpa a sessão. Para reler arquivos modificados no computador, importe novamente.
 3. Em **Animações**, escolha ação e direção, pause, avance quadro a quadro e compare com os looks oficiais. Louie e carrinho usam as camadas originais.

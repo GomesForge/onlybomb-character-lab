@@ -83,7 +83,7 @@ export async function analyze(files){
 // ZIP central-directory parser; stored/deflate only, bounded decompression and CRC validation.
 const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
 export function crc32(b){let c=0xffffffff;for(const x of b)c=crcTable[(c^x)&255]^(c>>>8);return (c^0xffffffff)>>>0;}
-export async function unzipEntries(raw){
+export async function unzipEntries(raw,include=accepted,{maxFile=LIMITS.file,maxEntries=LIMITS.recognized}={}){
  const b=new Uint8Array(raw);if(b.length>LIMITS.zip)throw Error('Limite de 128 MB por ZIP');const v=new DataView(b.buffer,b.byteOffset,b.byteLength);
  function check(p,n){if(p<0||p+n>b.length)throw Error('ZIP truncado ou inválido');}
  let e=-1;for(let p=b.length-22;p>=Math.max(0,b.length-65557);p--){if(v.getUint32(p,true)===0x06054b50&&p+22+v.getUint16(p+20,true)===b.length){e=p;break;}}
@@ -94,7 +94,7 @@ export async function unzipEntries(raw){
  for(let i=0;i<count;i++){
   check(p,46);if(v.getUint32(p,true)!==0x02014b50)throw Error('Entrada ZIP inválida');const flags=v.getUint16(p+8,true),method=v.getUint16(p+10,true),crc=v.getUint32(p+16,true),compressed=v.getUint32(p+20,true),size=v.getUint32(p+24,true),nl=v.getUint16(p+28,true),el=v.getUint16(p+30,true),cl=v.getUint16(p+32,true),offset=v.getUint32(p+42,true);check(p+46,nl+el+cl);
   const name=new TextDecoder().decode(b.subarray(p+46,p+46+nl));p+=46+nl+el+cl;
-  if(!name.endsWith('/')&&accepted(name)){total+=size;if(total>LIMITS.total||rows.length>=LIMITS.recognized)throw Error('ZIP excede limites de arquivos reconhecidos/256 MB');if(flags&1||![0,8].includes(method)||size>LIMITS.file)throw Error('ZIP criptografado, método não suportado ou arquivo maior que 32 MB');rows.push({name,flags,method,crc,compressed,size,offset});}
+  if(!name.endsWith('/')&&include(name)){total+=size;if(total>LIMITS.total||rows.length>=maxEntries)throw Error('ZIP excede limites de arquivos reconhecidos');if(flags&1||![0,8].includes(method)||size>maxFile)throw Error('ZIP criptografado, método não suportado ou arquivo acima do limite');rows.push({name,flags,method,crc,compressed,size,offset});}
  }
  if(p!==e)throw Error('Diretório ZIP inconsistente');const entries=[];
  for(const r of rows){check(r.offset,30);const q=r.offset;if(v.getUint32(q,true)!==0x04034b50||v.getUint16(q+8,true)!==r.method||(v.getUint16(q+6,true)&1))throw Error('Cabeçalho local ZIP inválido');
@@ -129,16 +129,31 @@ export function groupEntries(entries){
  }
  return [...groups].filter(([,rows])=>rows.some(([n])=>n.toLowerCase().endsWith('.gra'))).map(([path,rows])=>({path,entries:rows}));
 }
-export async function importPacks(list){
- const entries=[];let total=0;const zips=list.filter(f=>f.name.toLowerCase().endsWith('.zip'));
+export async function importPacks(list,{itemSlot}={}){
+ if(list.length===1&&!list[0].webkitRelativePath&&/\.(bin|mxw)$/i.test(list[0].name)){
+  const {importLooseItem}=await import('./avatar/import.mjs');return importLooseItem(list[0],itemSlot);
+ }
+ const entries=[],result=[];let total=0;const zips=list.filter(f=>f.name.toLowerCase().endsWith('.zip'));
  if(zips.length){if(zips.length!==list.length)throw Error('Importe ZIPs ou pastas/GRA, separadamente.');
-  for(const f of zips){if(f.size>LIMITS.zip)throw Error('Limite de128MB porZIP');for(const row of await unzipEntries(await f.arrayBuffer())){total+=row[1].byteLength;if(total>LIMITS.total)throw Error('Limite de256MB por envio');entries.push([zips.length>1?f.name.replace(/\.zip$/i,'')+'/'+row[0]:row[0],row[1]]);}}
+  for(const f of zips){
+   if(f.size>LIMITS.zip)throw Error('Limite de128MB porZIP');
+   const raw=await f.arrayBuffer();
+   const manifest=await unzipEntries(raw,n=>n==='avatar.json',{maxFile:8192,maxEntries:1});
+   if(manifest.length){
+    const {importAvatarZip}=await import('./avatar/import.mjs');
+    const entry=await importAvatarZip(raw,manifest[0][1]);
+    for(const bytes of entry.files.values())total+=bytes.length;
+    if(total>LIMITS.total)throw Error('Limite de256MB por envio');
+    result.push(entry);
+   }else{
+    for(const row of await unzipEntries(raw)){total+=row[1].byteLength;if(total>LIMITS.total)throw Error('Limite de256MB por envio');entries.push([zips.length>1?f.name.replace(/\.zip$/i,'')+'/'+row[0]:row[0],row[1]]);}
+   }
+  }
  }else{
   const chosen=list.filter(f=>accepted(f.webkitRelativePath||f.name));if(chosen.length>LIMITS.recognized)throw Error('Limite de10000arquivos reconhecidos');
   for(const f of chosen){total+=f.size;if(f.size>LIMITS.file||total>LIMITS.total)throw Error('Limite de32MB por arquivo/256MB por envio');entries.push([f.webkitRelativePath||f.name,await f.arrayBuffer()]);}
  }
- const grouped=groupEntries(entries);if(!grouped.length)throw Error('Nenhum personagem GRA reconhecido');
- const result=[];
+ const grouped=groupEntries(entries);if(!grouped.length&&!result.length)throw Error('Nenhum personagem reconhecido. Selecione um item BIN/MXW por vez ou um pacote ZIP.');
  for(const g of grouped){const files=collect(g.entries),report=await analyze(files);const parts=g.path.split('/').filter(Boolean);let hint=parts.at(-1);if(['arquivos_gra','importar_editor','entrega'].includes(hint?.toLowerCase())&&parts.length>1)hint=parts.at(-2);
   result.push({id:'local-'+crypto.randomUUID(),look:0,name:String(report.metadata?.name||hint||zips[0]?.name.replace(/\.zip$/i,'')||'Personagem importado').slice(0,80),files,report});
  }
