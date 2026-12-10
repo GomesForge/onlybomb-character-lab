@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {renderOutfit, readItem, encodeSheet, bases} from './web/avatar/render.mjs';
 import {analyze, inspectGra} from './web/pack.mjs';
+import {readBaseAsset} from './web/avatar/resources.mjs';
+
+const attempts = [];
+const recovered = await readBaseAsset('data/lobby/ready/runmsks.gra',async (url,options)=>{
+  attempts.push(options?.cache);
+  return attempts.length===1 ? new Response(null,{status:503}) : new Response(Uint8Array.of(1,2));
+});
+assert.deepEqual(attempts,[undefined,'reload']);
+assert.deepEqual([...recovered],[1,2]);
+await assert.rejects(readBaseAsset('missing',async()=>new Response(null,{status:404})),/404/);
 
 const read = async path => new Uint8Array(await readFile(new URL('./web/'+path,import.meta.url)));
 const hair = await read('avatar-base/itemIds/10001.bin');
