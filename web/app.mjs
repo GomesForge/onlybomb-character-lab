@@ -1,6 +1,7 @@
 import { A, loadAssets } from './js/game/assets.js';
 import { CHARACTERS, CHARACTER_COUNT, characterSet, louieSets } from './js/game/characters.js';
 import { importPacks } from './pack.mjs?v=20261210-avatar';
+import { avatarVariant, pickAvatarBody } from './avatar/variants.mjs';
 import { Sprite } from './js/assets/spr.js';
 import { Runs } from './js/game/fb565.js';
 import { Match } from './js/game/match.js';
@@ -18,6 +19,7 @@ const $=id=>document.getElementById(id);
 const state={view:'lab',action:'st',dir:0,speed:4,context:'round',warp:'entry',mount:0,playing:true,ready:false,epoch:0,diagnostics:[],errors:[]};
 const library=new Map();let selected,reference,engine,refEngine,louie,match,training,report,last=0,acc=0,repeatAt=0,seenFrame='';
 let resources,trainingAttempt=0;const empty=new Runs([new Int32Array()],new Uint16Array(),256,256);
+let preferredBody='masculino';
 const animationTraces={lab:new AnimationTrace(),training:new AnimationTrace()};
 function showAnimation(scope,file){
  if(selected&&!selected.native&&file){const name=file.replace(/\.gra$/,'');if(!report.sheets[name]){const source=report.fallbacks?.[name];file=source?source+'.gra ('+name+'.gra ausente)':file+' (ausente)';}}
@@ -67,7 +69,9 @@ async function loadEntry(entry,force=false){
 function nativeReport(entry){const sheets={};NAMES.forEach((n,i)=>{const r=entry.set[i];sheets[n]={file:n+'.gra',frames:r.n,w:r.w,h:r.h,boxes:Array.from({length:r.n},(_,f)=>bbox(r,f)),issues:[]};});return {sheets,issues:[],files:37,frames:entry.set.reduce((s,r)=>s+r.n,0),valid:true,native:true,note:'Referência nativa carregada pelo decodificador/tinta originais.'};}
 async function selectCharacter(id,force=false){
  const token=++state.epoch;stopTraining();status('Carregando personagem…');const entry=library.get(id);if(!entry)throw Error('Personagem desconhecido');await ensureResources();await loadEntry(entry,force);if(token!==state.epoch)return;
- selected=entry;report=entry.report;for(const trace of Object.values(animationTraces))trace.reset();$('subject-name').textContent=entry.name;$('pack-info').textContent=`${report.files} folhas GRA · ${report.frames} quadros${report.avatar?' · avatar 3D '+report.avatar.body:report.kind==='mount'?' · montaria':entry.native?' · oficial':' · importação local · JSON opcional'}`;
+ selected=entry;report=entry.report;
+ $('avatar-body').value=avatarVariant(entry)?.body??preferredBody;
+ for(const trace of Object.values(animationTraces))trace.reset();$('subject-name').textContent=entry.name;$('pack-info').textContent=`${report.files} folhas GRA · ${report.frames} quadros${report.avatar?' · avatar 3D '+report.avatar.body:report.kind==='mount'?' · montaria':entry.native?' · oficial':' · importação local · JSON opcional'}`;
  $('extra-actions')?.remove();if(report.extras?.length){const group=document.createElement('optgroup');group.id='extra-actions';group.label='Folhas adicionais · inspeção';for(const n of report.extras)group.append(new Option(n+'.gra','extra:'+n));$('action').append(group);}
  if(!hasAction(state.action))state.action='st';$('action').value=state.action;
  syncHd();
@@ -222,7 +226,24 @@ function diagnostic(kind){
 }
 async function importFiles(list){
  if(!list.length)return;status('Importando na aba… Para avatares 3D, aguarde a renderização das 37 folhas por corpo.');$('choose-files').disabled=$('choose-folder').disabled=true;
- try{const entries=await importPacks(list,{itemSlot:$('item-slot').value||undefined});for(const entry of entries)register(entry);$('character').value=entries[0].id;await selectCharacter(entries[0].id);if(entries.length>1)status(entries.length+' personagens importados. Escolha em Personagem em teste. Arquivos permanecem nesta aba.');}finally{$('choose-files').disabled=$('choose-folder').disabled=false;$('files').value=$('folder').value='';}
+ try{
+  const entries=await importPacks(list,{itemSlot:$('item-slot').value||undefined});
+  for(const entry of entries)register(entry);
+  const first=pickAvatarBody(entries,preferredBody);
+  $('character').value=first.id;await selectCharacter(first.id);
+  if(entries.length>1)status(entries.length+' personagens importados. Escolha em Personagem em teste ou alterne em Corpo do avatar.');
+ }finally{$('choose-files').disabled=$('choose-folder').disabled=false;$('files').value=$('folder').value='';}
+}
+async function changeAvatarBody(){
+ preferredBody=$('avatar-body').value;
+ const current=library.get($('character').value);
+ if(!current)return;
+ const next=pickAvatarBody([...library.values()].reverse(),preferredBody,current);
+ if(next!==current){$('character').value=next.id;await selectCharacter(next.id);return;}
+ const variant=avatarVariant(current);
+ if(variant?.body===preferredBody)return;
+ if(variant)$('avatar-body').value=variant.body;
+ status('Preferência atualizada para a próxima importação. Importe as duas versões do mesmo avatar para alternar aqui.');
 }
 function download(name,data){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function postResults(){return Promise.resolve();} // Reports stay in this tab; explicit download only.
@@ -241,6 +262,7 @@ function bind(){
  new ResizeObserver(fitTrainingCanvas).observe($('arena'));
  document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));document.querySelectorAll('[data-dir]').forEach(b=>b.onclick=()=>{state.dir=+b.dataset.dir;resetLab();});
  $('character').onchange=()=>selectCharacter($('character').value).catch(error);$('reference').onchange=()=>selectReference().catch(error);
+ $('avatar-body').onchange=()=>changeAvatarBody().catch(error);
  $('reload').onclick=()=>selectCharacter($('character').value,true).catch(error);
  $('action').onchange=()=>{state.action=$('action').value;resetLab();};$('speed').onchange=()=>{state.speed=+$('speed').value;resetLab();if(match)match.world.me.speedLvl=state.speed;};$('victory-context').onchange=()=>{state.context=$('victory-context').value;resetLab();};$('warp').onchange=()=>{state.warp=$('warp').value;resetLab();};$('mount-color').onchange=()=>{state.mount=+$('mount-color').value;resetLab();if(match&&match.world.me.hasMount)match.world.me.mount=state.mount;};
  $('training-dir').onchange=syncActions;
